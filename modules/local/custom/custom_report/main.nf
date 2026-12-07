@@ -10,7 +10,7 @@ process MAKE_CUSTOM_REPORT {
     input:
     path overall_qc_csv
     path depth_tsvs
-    path n_depth_tsvs
+    // NOTE (measles_qwen4): n_depth_tsvs input removed - the report never used it.
     path baseq_tsvs
     path variation_csvs
     path variants_tsv
@@ -39,9 +39,6 @@ process MAKE_CUSTOM_REPORT {
     # Organize a bit
     mkdir -p positional_depth
     mv $depth_tsvs positional_depth/
-
-    mkdir -p positional_n_depth
-    mv $n_depth_tsvs positional_n_depth/
 
     mkdir -p positional_baseq
     mv $baseq_tsvs positional_baseq/

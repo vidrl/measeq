@@ -1,6 +1,24 @@
 <!-- Dynamically create individual sample rmd pages under the same datanav menu -->
 `r paste0('# ', sample, '{data-navmenu="Sample Reports"}')`
 
+```{r perf_downsample_helper, include=FALSE}
+# --- Performance (measles_qwen4) -------------------------------------------------
+# The measles genome is only ~16 kb, so plotting every single base makes each
+# self-contained HTML page large and slow to knit; across 300 samples that cost
+# dominates the report stage. Binning each full-genome curve to at most
+# `max_points` (default 1000) is visually identical at dashboard scale but cuts
+# the inlined data points by ~94%.
+downsample_curve <- function(x, y, max_points = 1000) {
+  n <- length(x)
+  if (n <= max_points) return(list(x = x, y = y))
+  idx <- cut(seq_len(n), breaks = max_points, labels = FALSE)
+  list(
+    x = as.numeric(tapply(x, idx, mean, na.rm = TRUE)),
+    y = as.numeric(tapply(y, idx, mean, na.rm = TRUE))
+  )
+}
+```
+
 ## Row
 
 ### Sample Name
@@ -314,7 +332,8 @@ background_shapes <- list(
 final_shapes <- c(background_shapes, gene_shapes_log)
 
 # Create plot
-depthp <- plot_ly(x = ~coverage$position, y = ~coverage$depth, type = "scatter", mode = "lines", line = list(color = "black")) %>%
+ds_depth <- downsample_curve(coverage$position, coverage$depth)
+depthp <- plot_ly(x = ds_depth$x, y = ds_depth$y, type = "scatter", mode = "lines", line = list(color = "black")) %>%
   layout(
     yaxis = list(
     type = "log",
@@ -388,7 +407,8 @@ background_shapes <- list(
 final_shapes <- c(background_shapes, gene_shapes_normal)
 
 # Plot
-qualityp <- plot_ly(quality ,x = ~quality$'pos', y = ~quality$'rms_baseq', type = "scatter", mode = "lines", line = list(color = "black")) %>%
+ds_qual <- downsample_curve(quality$pos, quality$rms_baseq)
+qualityp <- plot_ly(x = ds_qual$x, y = ds_qual$y, type = "scatter", mode = "lines", line = list(color = "black")) %>%
   layout(
     yaxis = list(
       tickvals = custom_tickvals,

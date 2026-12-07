@@ -8,7 +8,8 @@
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 */
 include { PYSAMSTATS              } from '../../../modules/local/pysamstats/main'
-include { POSITIONAL_N_DEPTH      } from '../../../modules/local/custom/positional_n_depth/main'
+// NOTE (measles_qwen4): POSITIONAL_N_DEPTH removed from the report path - its
+//   per_base_n.tsv output was never read by the HTML report. See README.md.
 include { CALCULATE_BAM_VARIATION } from '../../../modules/local/custom/calculate_bam_variation/main'
 include { NORMALIZE_DEPTH_MATRIX  } from '../../../modules/local/custom/normalize_depth_matrix/main'
 include { softwareVersionsToYAML  } from '../../nf-core/utils_nfcore_pipeline'
@@ -50,15 +51,8 @@ workflow GENERATE_REPORT {
         .map  { meta, bam, bai -> tuple(meta.ref_id, meta, bam, bai) }
         .combine(ch_ref_with_fai, by: 0)
         .multiMap { _ref_id, meta, bam, bai, meta_ref, fasta, fai ->
-            ndepth_input: tuple(meta, bam, bai, fasta, fai)
             bam_var_input: tuple(meta, bam, bai, fasta)
         }
-
-    // Run Module
-    POSITIONAL_N_DEPTH(
-        ch_bam_ref.ndepth_input
-    )
-    ch_versions = ch_versions.mix(POSITIONAL_N_DEPTH.out.versions.first())
 
     //
     // MODULE: Calculate the per-base quality from the bam file
@@ -112,7 +106,6 @@ workflow GENERATE_REPORT {
     MAKE_CUSTOM_REPORT(
         ch_overall_qc,
         ch_depth_tsv.collect{ it[1] },
-        POSITIONAL_N_DEPTH.out.tsv.collect{ it[1] },
         PYSAMSTATS.out.tsv.collect{ it[1] },
         CALCULATE_BAM_VARIATION.out.csv.collect{ it[1] },
         ch_variants_tsv.collect{ it[1] },
