@@ -18,6 +18,10 @@ include { SAMTOOLS_SORT             } from '../../../modules/nf-core/samtools/so
 include { BAM_MARKDUPLICATES_PICARD } from '../../../subworkflows/nf-core/bam_markduplicates_picard/main'
 include { BAM_STATS_SAMTOOLS        } from '../../../subworkflows/nf-core/bam_stats_samtools/main'
 include { FREEBAYES                 } from '../../../modules/local/freebayes/main'
+// measles_qwen4_speed: depth-adaptive, overlap-padded scatter-gather FreeBayes
+include { MAKE_REGIONS              } from '../../../modules/local/freebayes/main'
+include { FREEBAYES_REGION          } from '../../../modules/local/freebayes/main'
+include { FREEBAYES_CONCAT          } from '../../../modules/local/freebayes/main'
 include { PROCESS_VCF               } from '../../../modules/local/process_vcf/main'
 include { CUSTOM_MAKE_DEPTH_MASK    } from '../../../modules/local/artic/subcommands/main'
 include { BCFTOOLS_CONSENSUS as BCFTOOLS_CONSENSUS_AMBIGUOUS } from '../../../modules/nf-core/bcftools/consensus/main'
@@ -216,17 +220,50 @@ workflow ILLUMINA_CONSENSUS {
         }
 
     // Run Module
-    FREEBAYES(
-        ch_freebayes_depth_input.bam_bai,
-        ch_freebayes_depth_input.reference
-    )
-    ch_versions = ch_versions.mix(FREEBAYES.out.versions)
+    //  measles_qwen4_speed: depth-adaptive, overlap-padded scatter-gather FreeBayes.
+    //  MAKE_REGIONS picks N per sample from BAM size (1/4/8) and emits padded call-regions
+    //  plus disjoint core-regions; FREEBAYES_REGION calls on the padded region and trims to
+    //  the core; FREEBAYES_CONCAT merges the disjoint cores. Off = original single call.
+    ch_fb_vcf = Channel.empty()
+    if ( params.freebayes_parallel ?: true ) {
+        ch_bam_fai = ch_bam_bai
+            .map { meta, bam, bai -> tuple(meta.ref_id, meta, bam, bai) }
+            .combine(ch_ref_with_fai.map { ref_id, meta_ref, fasta, fai -> tuple(ref_id, fai) }, by: 0)
+            .map { ref_id, meta, bam, bai, fai -> tuple(meta, bam, fai) }
+
+        MAKE_REGIONS( ch_bam_fai )
+
+        ch_regions = MAKE_REGIONS.out.regions
+            .splitCsv(header: false)
+            .map { rid, cname, idx, cs, ce, ps, pe -> tuple(rid, cname, idx, cs, ce, ps, pe) }
+
+        ch_fb_region_input = ch_bam_bai
+            .map { meta, bam, bai -> tuple(meta.id, meta, bam, bai) }
+            .combine(ch_regions, by: 0)
+            .map { sid, meta, bam, bai, cname, idx, cs, ce, ps, pe -> tuple(meta.ref_id, sid, meta, bam, bai, cname, idx, cs, ce, ps, pe) }
+            .combine(ch_ref_with_fai.map { ref_id, meta_ref, fasta, fai -> tuple(ref_id, fasta) }, by: 0)
+            .map { ref_id, sid, meta, bam, bai, cname, idx, cs, ce, ps, pe, fasta -> tuple(meta, bam, bai, fasta, cname, idx, cs, ce, ps, pe) }
+
+        FREEBAYES_REGION( ch_fb_region_input )
+        ch_versions = ch_versions.mix(FREEBAYES_REGION.out.versions)
+
+        FREEBAYES_CONCAT( FREEBAYES_REGION.out.vcf.groupTuple(by: 0) )
+        ch_versions = ch_versions.mix(FREEBAYES_CONCAT.out.versions)
+        ch_fb_vcf = FREEBAYES_CONCAT.out.vcf
+    } else {
+        FREEBAYES(
+            ch_freebayes_depth_input.bam_bai,
+            ch_freebayes_depth_input.reference
+        )
+        ch_versions = ch_versions.mix(FREEBAYES.out.versions)
+        ch_fb_vcf = FREEBAYES.out.vcf
+    }
 
     //
     // MODULE: Process freebayes variant calls with custom python script and bcftools norm
     //
     // Prepare Input
-    ch_process_vcf_input = FREEBAYES.out.vcf
+    ch_process_vcf_input = ch_fb_vcf
             .map { meta, vcf -> tuple(meta.ref_id, meta, vcf) }
             .combine(ch_reference.map { meta_ref, fasta -> tuple(meta_ref.id, meta_ref, fasta) }, by: 0)
             .multiMap { _ref_id, meta, vcf, meta_ref, fasta ->
